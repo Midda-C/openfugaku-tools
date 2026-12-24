@@ -53,8 +53,8 @@ replaces and stops unless the finished image is the one tested on a camera:
 
 | File         | Bytes      | SHA-256                                                            |
 | ------------ | ---------- | ------------------------------------------------------------------ |
-| `ffboot.bin` | 68,288,512 | `c9869b140fb9849bf2361a2a5d33049559a7a238486f9b6b325900b4e9698f20` |
-| `ffinit.bin` | 40,808     | `cd0d30700cfb7d6ac0a762be3d35e9aea2f980e371bd9e98d9488150b8961dd2` |
+| `ffboot.bin` | 68,288,512 | `273e6e463097c81809e31073e7b0f08c248d981e57202efbcf500a9ab9f55cda` |
+| `ffinit.bin` | 40,808     | `f02882ae1d4f7293359802498562a95959b1516e2d536fbfdadb49c15d629f88` |
 
 The card must be FAT32 and hold only these two files beside the camera's own
 folders. **Never put `FPUPDATE.DAT` on it.** Remove and refit the battery, hold
@@ -64,8 +64,11 @@ remove the battery.
 
 ## Tested on a camera
 
-One X100V with factory 3.01 firmware, using this exact image or the two builds
-before it:
+One X100V with factory 3.01 firmware. This exact image started from the card
+five times in a row with the 65:24 choices present each time. It differs from
+the build before it only in how start-up sums the icons (see
+[below](#findings-that-apply-to-other-x100v-work)). The rest was tested with
+the three builds before it:
 
 - Start from the card in about 12 seconds with the fast read, against about 80
   seconds with the boot ROM's read.
@@ -74,8 +77,7 @@ before it:
 - Both menus, their labels, and custom settings.
 - The narrow view on the LCD, and focus points inside it.
 - Movie standby and recording in the normal shape, a 3840×2160 file, and a
-  return to 65:24 afterwards. This is the only behavior added since the
-  previous build.
+  return to 65:24 afterwards.
 - A normal start on the camera's own firmware after every session.
 
 **Not tested:** long sessions, and starting a movie from a function button.
@@ -102,6 +104,16 @@ icon area: every simulation passed and the camera froze when either menu
 opened. Check memory as it is after start-up, not the card image. This patch
 replaces the only icon reload, the call at `0x114f8e4`, with a routine that
 sums the area and still reloads it if a single bit differs.
+
+**Start-up code must not hold the processor.** The first version of that
+routine summed all 5.9 MB in one go. It never failed on the camera, but the
+same image crashed at `0x372d188` when started in this repository's emulator,
+extended locally to start an X100V card image (not included here): the display
+code read the settings pointer at `0x185a570` before it was set. There, stock firmware does the same if this step holds the processor for
+20 ms before it first waits, and not for 10 ms; the sum took about 18 ms. A
+delay of 200 ms after the stock reload, which waits for the flash, does no
+harm. The camera's own limit is unknown. The routine now calls the firmware's
+delay at `0x113cd20` for 1 ms before each 512 KiB.
 
 **Free space that survives start-up.** These ranges are zero in the image, and
 code and data placed there ran on the camera:
@@ -152,9 +164,10 @@ uv run --with unicorn research/x100v-65-24/check_x100v_wide.py \
 The `sd-boot-v1-startup` directory is only a source of language texts here; do
 not copy it to the card.
 
-They cover start-up with intact and damaged icons, every pair of size choices,
-availability in random camera states, all layouts in still and movie modes, the
-JPEG set-up and EXIF size, all 35 languages, and the camera's icon reader.
+They cover start-up with intact and damaged icons, its pauses, every pair of
+size choices, availability in random camera states, all layouts in still and
+movie modes, the JPEG set-up and EXIF size, all 35 languages, and the camera's
+icon reader.
 `--omissions` puts back one stock instruction at a time and requires the checks
 to notice. Simulation covers the routines it calls and nothing around them; the
 menu freeze above is what that can miss.

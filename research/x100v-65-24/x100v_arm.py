@@ -6,7 +6,6 @@ from collections.abc import Sequence
 EQ, NE, ALWAYS = 0, 1, 14
 LR, PC = 14, 15
 RETURN = 0xE12FFF1E  # bx lr
-RETURN_IF_EQUAL = 0x012FFF1E
 RETURN_IF_DIFFERENT = 0x112FFF1E
 
 # An instruction word, a label, or a branch to a label under a condition.

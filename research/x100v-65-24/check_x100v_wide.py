@@ -17,6 +17,7 @@ import struct
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from itertools import pairwise
 from pathlib import Path
 
 import x100v_arm as arm
@@ -214,8 +215,10 @@ def without_marker(image: bytes, stock: bytes) -> bytes:
 
 def check_start(stock: bytes, _texts: bytes, image: bytes, report: Report) -> None:
     """Intact icons are kept; any damage makes the camera reload its own."""
+    pauses: list[int] = []
 
     def start(source: bytes) -> tuple[int, bool, bytes]:
+        pauses.clear()
         camera = Camera(source)
         camera.write(0x15190FC, b"\x01")
         loads: list[int] = []
@@ -230,6 +233,12 @@ def check_start(stock: bytes, _texts: bytes, image: bytes, report: Report) -> No
 
         camera.replace(0x1093344, read_flash)
         camera.replace(0x113FCB8, lambda: 0)
+
+        def pause() -> int:
+            pauses.append(camera.cpu.reg_read(UC_ARM_REG_R4))
+            return 0
+
+        camera.replace(wide.PAUSE, pause)
         registers = {register: 0x5550 + register for register in SAVED}
         result = camera.call(
             0x114F8E4, stop=0x114F8E8, registers=registers, count=20000000
@@ -242,6 +251,9 @@ def check_start(stock: bytes, _texts: bytes, image: bytes, report: Report) -> No
     loads, passed, area = start(image)
     intact = area == image[wide.ICONS : wide.TEXT]
     report("start-up keeps icons", passed and intact and loads == 0, loads)
+    held = [end - begin for begin, end in pairwise([*pauses, wide.ICONS_END])]
+    paused = pauses[:1] == [wide.ICONS] and max(held) <= wide.ICON_PIECE
+    report("start-up lets other tasks run", paused, held)
     for address in (wide.ICONS, 0x2966CC, 0x500000, wide.ICONS_END - 1):
         damaged = bytearray(image)
         damaged[address] ^= 1

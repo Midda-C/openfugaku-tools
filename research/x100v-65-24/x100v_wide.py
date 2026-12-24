@@ -24,7 +24,7 @@ import x100v_icons as icons
 from x100v_arm import ALWAYS, EQ, LR, NE, PC, RETURN, Item
 
 STOCK_SHA256 = "d7762321b06e1f1af00c990edbdfbc541941a509ba5c36a5390a1fb66d0aeba7"
-WIDE_SHA256 = "c9869b140fb9849bf2361a2a5d33049559a7a238486f9b6b325900b4e9698f20"
+WIDE_SHA256 = "273e6e463097c81809e31073e7b0f08c248d981e57202efbcf500a9ab9f55cda"
 LOADER_CRC = 18312  # offset in ffinit.bin of ffboot.bin's CRC32
 
 # State. FLAG is an unused byte near the active settings; 1 selects 65:24.
@@ -50,6 +50,7 @@ CODE, CODE_END = 0x128FB20, 0x1290000
 MENU_CODE = 0x3ADB700  # the menu code cannot reach CODE with one branch
 LISTS, LISTS_END = 0x14C1680, 0x14C2000
 ICONS, ICONS_END = 0x1E0000, 0x791064
+ICON_PIECE = 0x80000  # bytes summed at start-up between two pauses
 
 # Text. Entries "LENS 1" to "LENS 3" are never shown on a fixed-lens camera.
 TEXT = 0x7A0000
@@ -58,6 +59,7 @@ STOCK_16_9_TEXTS = (0x6C5, 0x6C8, 0x6CB)
 SIZE_GLYPHS = (0xF056, 0xF057, 0xF058)  # L, M, S
 
 # Stock routines.
+PAUSE = 0x113CD20  # let other tasks run for r0 milliseconds
 COPY = 0x11AA3D8
 LOAD_ICONS = 0x11295C4
 FINISH_TEXT = 0x1128118
@@ -403,20 +405,39 @@ def text_routine(at: int, labels: int) -> bytes:
 
 
 def keep_icons_routine(at: int, total: int) -> bytes:
-    """Skip the flash reload only when the card's icon area is intact."""
+    """Skip the flash reload only when the card's icon area is intact.
+
+    The stock reload waits for the flash and lets other tasks run. This sum
+    must pause too: holding the processor here for its whole length can keep
+    the settings from being set up before the display code needs them.
+    """
+    head: list[Item] = [
+        arm.push(4, 5, 6, 7, 8, LR),
+        *arm.address(4, ICONS),
+        *arm.address(5, ICONS_END),
+        arm.mov_value(6, 0),
+    ]
+    piece = at + 4 * len(head)
     items: list[Item] = [
-        *arm.address(0, ICONS),
-        *arm.address(1, ICONS_END),
-        arm.mov_value(2, 0),
+        *head,
+        "piece",
+        arm.mov_value(0, 1),
+        arm.branch(piece + 4, PAUSE, link=True),  # 1 ms
+        0xE2847702,  # add r7, r4, #ICON_PIECE
+        arm.compare(7, 5),
+        0x81A07005,  # movhi r7, r5
         "next",
-        0xE4903004,  # ldr r3, [r0], #4
-        0xE0832FE2,  # add r2, r3, r2, ror #31
-        arm.compare(0, 1),
+        0xE4943004,  # ldr r3, [r4], #4
+        0xE0836FE6,  # add r6, r3, r6, ror #31
+        arm.compare(4, 7),
         (NE, "next"),
+        arm.compare(4, 5),
+        (NE, "piece"),
         *arm.address(3, total),
-        arm.compare(2, 3),
+        arm.compare(6, 3),
         arm.mov_value(0, 0, EQ),
-        arm.RETURN_IF_EQUAL,
+        0x08BD81F0,  # popeq {r4-r8, pc}
+        arm.pop(4, 5, 6, 7, 8, LR),
     ]
     code = arm.assemble(at, items)
     return code + struct.pack("<I", arm.branch(at + len(code), LOAD_ICONS))
